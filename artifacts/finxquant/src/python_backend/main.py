@@ -467,3 +467,157 @@ async def scan_watchlist(
             results[sym.upper()] = {"error": str(exc)}
 
     return results
+
+
+# ── 7-Engine Full Analysis ─────────────────────────────────────────────────────
+
+class AnalyzeRequest(BaseModel):
+    symbol:          str
+    capital:         float = 1000.0
+    signal:          float = 0.0      # -1 to +1
+    win_rate:        float = 0.5
+    avg_win:         float = 0.02
+    avg_loss:        float = 0.015
+    volatility:      float = 0.30
+    current_price:   float = 1.0
+    kelly_mode:      str   = "HALF"
+    strategy_name:   str   = "default"
+    strategy_params: dict  = {}
+
+
+@app.post("/analyze")
+async def analyze(req: AnalyzeRequest):
+    """
+    Run all 7 engines and return the final trade decision.
+
+    Engines (dollar-based throughout):
+      1. Kelly Criterion
+      2. Self-Learning Adaptive Weight
+      3. Ishikawa Fishbone Root Cause
+      4. Signal Root Cause Mapper
+      5. DOT Score Matrix (Direction × Odds × Timing)
+      6. Robustness Matrix (4-regime stress test)
+      7. Monte Carlo Significance (1000 equity curves)
+
+    Final decision: BUY | SELL | HOLD with dollar sizing.
+    Trade is blocked when Monte Carlo rejects, DOT grades F,
+    or Robustness says DO NOT TRADE.
+    """
+    import sys
+    import os
+    sys.path.insert(0, os.path.dirname(__file__))
+
+    try:
+        from engines.kelly        import run_kelly
+        from engines.self_learning import run_self_learning
+        from engines.ishikawa     import run_ishikawa
+        from engines.signal_root  import run_signal_root
+        from engines.dot_matrix   import run_dot_matrix
+        from engines.robustness   import run_robustness
+        from engines.monte_carlo  import run_monte_carlo
+        from reporter             import build_decision
+    except ImportError as e:
+        raise HTTPException(status_code=500, detail=f"Engine import error: {e}")
+
+    try:
+        cap   = max(10.0, float(req.capital))
+        price = max(1e-6, float(req.current_price))
+        sig   = max(-1.0, min(1.0, float(req.signal)))
+        wr    = max(0.01, min(0.99, float(req.win_rate)))
+        aw    = max(1e-6, float(req.avg_win))
+        al    = max(1e-6, float(req.avg_loss))
+        vol   = max(0.0,  float(req.volatility))
+        sp    = req.strategy_params or {}
+
+        # ── Engine 1: Kelly ────────────────────────────────────────────────
+        kelly = run_kelly(
+            capital       = cap,
+            win_rate      = wr,
+            avg_win       = aw,
+            avg_loss      = al,
+            current_price = price,
+            kelly_mode    = req.kelly_mode,
+        )
+
+        # ── Engine 2: Self-Learning ────────────────────────────────────────
+        selflearn = run_self_learning(
+            strategy_name = req.strategy_name,
+            kelly_dollars = kelly.recommended_dollars,
+        )
+
+        # ── Engine 3: Ishikawa ─────────────────────────────────────────────
+        ishikawa = run_ishikawa(
+            signal          = sig,
+            strategy_params = sp,
+        )
+
+        # ── Engine 4: Signal Root ─────────────────────────────────────────
+        root = run_signal_root(
+            signal     = sig,
+            win_rate   = wr,
+            volatility = vol,
+            pct_change = float(sp.get("pct_change", sig * 5)),
+            rsi        = float(sp.get("rsi", 50 + sig * 25)),
+            atr_pct    = float(sp.get("atr_pct", 0.01)),
+        )
+
+        # ── Engine 5: DOT Matrix ──────────────────────────────────────────
+        dot = run_dot_matrix(
+            adjusted_signal    = root.adjusted_signal,
+            ishikawa_composite = ishikawa.composite,
+            win_rate           = wr,
+            avg_win            = aw,
+            avg_loss           = al,
+            atr_pct            = float(sp.get("atr_pct", 0.01)),
+            strength           = float(sp.get("strength", abs(sig))),
+        )
+
+        # ── Engine 6: Robustness ──────────────────────────────────────────
+        robust = run_robustness(
+            capital               = cap,
+            win_rate              = wr,
+            avg_win               = aw,
+            avg_loss              = al,
+            adjusted_kelly_dollars = selflearn.adjusted_dollars,
+        )
+
+        # ── Engine 7: Monte Carlo ─────────────────────────────────────────
+        mc = run_monte_carlo(
+            capital             = cap,
+            win_rate            = wr,
+            avg_win             = aw,
+            avg_loss            = al,
+            robustness_dollars  = robust.final_dollars,
+        )
+
+        # ── Final Decision ────────────────────────────────────────────────
+        decision = build_decision(
+            asset         = req.symbol,
+            capital       = cap,
+            current_price = price,
+            signal        = sig,
+            kelly         = kelly,
+            selflearn     = selflearn,
+            ishikawa      = ishikawa,
+            root          = root,
+            dot           = dot,
+            robust        = robust,
+            mc            = mc,
+        )
+
+        result = decision.to_dict()
+
+        # Log fishbone to server console
+        logger.info(
+            "[7-Engine] %s  dir=%s  $%.2f (%.1f%%)  DOT=%s  regime=%s  mc=%s",
+            req.symbol, result["direction"], result["final_dollars"],
+            result["pct_of_capital"], result["dot_grade"],
+            result["regime"], result["mc_signal"],
+        )
+        logger.info("%s", ishikawa.fishbone_ascii)
+
+        return result
+
+    except Exception as exc:
+        logger.error("analyze(%s) error: %s", req.symbol, exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc))

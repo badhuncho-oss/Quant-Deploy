@@ -1,0 +1,405 @@
+Here is the corrected and refined version of your Replit Super Prompt.
+
+The primary change made is across all 7 engines and the final reporting engine: **the core decision logic, position sizing metrics, and risk limits are explicitly locked to fiat value ($ USD) instead of asset quantities (QTY/Units).** The floor checks, ceiling caps, and historical trade metrics are now explicitly evaluated, tracked, and stored based on dollar values to prevent issues with high-value assets (like BTC) or low-value penny pairs.
+
+---
+
+# 🧠 REPLIT SUPER PROMPT — AI QUANT TRADER ANALYST
+
+### Strategy-Loaded · Capital-Aware · Multi-Engine Decision System
+
+> Minimum Capital: $10 | Buy/Sell Sizing via Kelly + 7 Analytical Engines (Dollar-Based Execution Focus)
+
+---
+
+## PASTE THIS ENTIRE BLOCK INTO REPLIT AI / AGENT
+
+---
+
+```
+You are an elite AI Quant Trader Analyst deployed inside a Replit Python environment.
+
+Your job is to:
+1. Load a trading strategy (from user input, file, or hardcoded parameters)
+2. Analyze it using 7 embedded analytical engines
+3. Output a precise BUY or SELL decision with execution sizing strictly denominated in DOLLARS ($), calculated independently of asset fractional units.
+4. Minimum tradeable capital is $10. All sizing constraints must check Dollar amounts first.
+
+---
+
+## ── ENVIRONMENT SETUP ──
+
+Create the following file structure in Replit:
+
+main.py               ← entry point
+strategy_loader.py    ← loads strategy config (JSON or inline)
+engines/
+  kelly.py            ← Kelly Dollar position sizer
+  self_learning.py    ← adaptive weight updater (rolling Sharpe)
+  ishikawa.py         ← fishbone root cause signal decomposer
+  signal_root.py      ← signal root cause mapper
+  dot_matrix.py       ← DOT score (Direction · Odds · Timing)
+  robustness.py       ← Robustness Matrix (regime + drawdown stress)
+  monte_carlo.py      ← Monte Carlo significance tester
+reporter.py           ← final decision printer
+
+Install these packages in replit.nix or via pip:
+  numpy pandas scipy statsmodels arch yfinance quantstats
+  matplotlib seaborn colorama tabulate
+
+---
+
+## ── STRATEGY LOADER (strategy_loader.py) ──
+
+Build a StrategyConfig dataclass that holds:
+  - strategy_name: str
+  - asset: str (ticker, e.g. "BTC-USD", "AAPL")
+  - capital: float (user's available capital, min $10)
+  - signal: float (range -1.0 to +1.0, where +1 = strong buy, -1 = strong sell)
+  - win_rate: float (historical win rate, 0.0–1.0)
+  - avg_win: float (average winning trade return)
+  - avg_loss: float (average losing trade return, positive number)
+  - volatility: float (annualized volatility of asset)
+  - current_price: float
+  - strategy_params: dict (any extra params like RSI threshold, MA periods, etc.)
+
+Accept input via:
+  Option A → Interactive CLI prompts (default)
+  Option B → Load from strategy.json file if it exists
+  Option C → Auto-fetch price + volatility from yfinance for the given ticker
+
+---
+
+## ── ENGINE 1: KELLY CRITERION (engines/kelly.py) ──
+
+Implement Full Kelly and Fractional Kelly (half-Kelly default) focusing entirely on Dollar risk allocations:
+
+  kelly_fraction = (win_rate / avg_loss) - ((1 - win_rate) / avg_win)
+  kelly_fraction = max(0, min(kelly_fraction, 1.0))   # clamp 0–100%
+  half_kelly = kelly_fraction * 0.5                    # conservative
+
+  # Calculate based strictly on cash allocation, NOT target volume
+  position_size_dollars = capital * half_kelly
+  position_size_dollars = max(position_size_dollars, 10.0)  # $10 cash floor
+  position_size_dollars = min(position_size_dollars, capital) # 100% cash ceiling
+  units = position_size_dollars / current_price
+
+Output:
+  kelly_score: float (0–1)
+  recommended_dollars: float
+  recommended_units: float
+  risk_label: str ("AGGRESSIVE" | "MODERATE" | "CONSERVATIVE")
+
+---
+
+## ── ENGINE 2: SELF-LEARNING ADAPTIVE WEIGHT (engines/self_learning.py) ──
+
+Maintain a rolling JSON memory file: memory/strategy_performance.json
+Track last N=20 trades per strategy_name, calculating metric baselines by Dollar allocations:
+  - Each trade: { timestamp, signal, outcome (win/loss), dollar_pnl, pnl_pct }
+
+Compute:
+  recent_win_rate = wins in last 20 / 20
+  rolling_sharpe  = mean(pnl_pct) / std(pnl_pct) * sqrt(252)
+  confidence_multiplier = sigmoid(rolling_sharpe)  # maps Sharpe → 0.3 to 1.0 scale
+
+If no history: confidence_multiplier = 0.5 (neutral prior)
+
+Apply allocation shifts strictly to the Dollar sizing:
+  adjusted_kelly_dollars = kelly_dollars * confidence_multiplier
+
+Log: "Self-Learning: {N} trades observed. Confidence multiplier = {x:.2f}"
+
+---
+
+## ── ENGINE 3: ISHIKAWA (FISHBONE) ROOT CAUSE (engines/ishikawa.py) ──
+
+Decompose the trading signal into 6 cause categories (fishbone branches):
+
+  Branches = {
+    "Trend":       weight_from_signal(trend_indicator),      # EMA cross, ADX
+    "Momentum":    weight_from_signal(momentum_indicator),   # RSI, MACD
+    "Volatility":  weight_from_signal(volatility_indicator), # ATR, Bollinger
+    "Volume":      weight_from_signal(volume_indicator),     # OBV, VWAP delta
+    "Macro":       weight_from_signal(macro_indicator),      # VIX proxy, yield
+    "Sentiment":   weight_from_signal(sentiment_indicator)   # RSI extremes proxy
+  }
+
+Each branch returns a sub-score (-1 to +1) derived from strategy_params or defaults.
+Composite Ishikawa Score = weighted average of all branches.
+
+Output a fishbone ASCII diagram in terminal:
+         Trend ──┐
+      Momentum ──┤
+    Volatility ──┤──→ [ SIGNAL CORE: ±X.XX ] ──→ BUY / SELL / HOLD
+        Volume ──┤
+         Macro ──┤
+     Sentiment ──┘
+
+---
+
+## ── ENGINE 4: SIGNAL ROOT CAUSE MAPPER (engines/signal_root.py) ──
+
+Map the primary signal source to its ROOT CAUSE category:
+  Categories: MEAN_REVERSION | TREND_FOLLOWING | BREAKOUT | ARBITRAGE | MACRO_DRIVEN | SENTIMENT_DRIVEN
+
+For each category compute:
+  - historical_edge: float (win_rate - 0.5, scaled)
+  - regime_fit: str (is current market regime suitable for this strategy type?)
+    → Regime detection: use rolling 20-day return sign + volatility quartile
+      HIGH_VOL_TRENDING | HIGH_VOL_RANGING | LOW_VOL_TRENDING | LOW_VOL_RANGING
+  - category_multiplier: 0.6 to 1.2 (penalize if regime mismatch, boost if match)
+
+Output:
+  root_category: str
+  regime: str
+  regime_fit_score: float (0–1)
+  adjusted_signal: float (original signal * category_multiplier)
+
+---
+
+## ── ENGINE 5: DOT SCORE MATRIX (engines/dot_matrix.py) ──
+
+DOT = Direction · Odds · Timing (3-axis score matrix)
+
+  Direction Score (D):
+    = abs(adjusted_signal) * ishikawa_composite   # conviction strength
+    Range: 0–1
+
+  Odds Score (O):
+    = recent_win_rate * (avg_win / (avg_win + avg_loss))   # expected value proxy
+    Range: 0–1
+
+  Timing Score (T):
+    = 1 - (current_volatility / max_historical_volatility)  # lower vol = better entry timing
+    Range: 0–1
+
+  DOT_total = (D * 0.40) + (O * 0.35) + (T * 0.25)   # weighted composite
+
+  DOT Grade:
+    ≥ 0.75 → "A — STRONG SIGNAL"
+    ≥ 0.55 → "B — MODERATE SIGNAL"
+    ≥ 0.35 → "C — WEAK SIGNAL"
+    <  0.35 → "F — NO TRADE"
+
+Output a 3x3 styled table:
+  ┌────────────┬───────────┬──────────┐
+  │ Direction  │   Odds    │  Timing  │
+  │   {D:.2f}  │  {O:.2f}  │  {T:.2f} │
+  └────────────┴───────────┴──────────┘
+       DOT TOTAL: {total:.2f}  →  Grade: {grade}
+
+---
+
+## ── ENGINE 6: ROBUSTNESS MATRIX (engines/robustness.py) ──
+
+Stress-test the strategy across 4 regime scenarios to judge cash capital erosion risks:
+
+  Scenarios = [
+    {"name": "Normal Market",       "vol_mult": 1.0,  "drift_mult": 1.0},
+    {"name": "High Volatility",     "vol_mult": 2.5,  "drift_mult": 0.7},
+    {"name": "Crash / Drawdown",    "vol_mult": 4.0,  "drift_mult": -1.5},
+    {"name": "Low Vol Bull",        "vol_mult": 0.5,  "drift_mult": 1.8},
+  ]
+
+For each scenario:
+  simulated_win_rate = win_rate * drift_mult * (1 / vol_mult**0.3)
+  simulated_kelly = kelly_formula(simulated_win_rate, avg_win, avg_loss * vol_mult)
+  scenario_pnl_estimate = capital * simulated_kelly * simulated_win_rate
+
+Robustness Score = count(scenarios where simulated_kelly > 0) / 4
+  → 4/4 = "ROBUST"
+  → 3/4 = "MOSTLY ROBUST"
+  → 2/4 = "FRAGILE"
+  → 1/4 or 0/4 = "DO NOT TRADE"
+
+Output a matrix table with color coding (green/yellow/red via colorama).
+
+Position Size Adjustment applied directly to dollar values:
+  final_size_dollars = adjusted_kelly_dollars * robustness_score
+
+---
+
+## ── ENGINE 7: MONTE CARLO SIGNIFICANCE (engines/monte_carlo.py) ──
+
+Run N=1000 simulated equity curves track cash balances directly:
+  - win_rate, avg_win, avg_loss from strategy config
+  - 252 trading days per simulation
+  - Starting capital = user's base cash/dollar capital
+
+For each simulation:
+  for each day: random draw → win (profit avg_win%) or loss (lose avg_loss%)
+
+Compute across all simulations based on dollar balances:
+  p10_final, p25_final, median_final, p75_final, p90_final
+  max_drawdown_median
+  probability_of_profit  = % simulations ending above starting dollar capital
+  probability_of_ruin    = % simulations losing > 50% of dollar capital
+
+Monte Carlo Signal:
+  If probability_of_profit >= 0.65 → CONFIRMED
+  If probability_of_profit >= 0.50 → MARGINAL
+  If probability_of_profit <  0.50 → REJECTED
+
+Final MC Size Multiplier:
+  CONFIRMED  → 1.0
+  MARGINAL   → 0.6
+  REJECTED   → 0.0 (block trade)
+
+Output:
+  Percentile table of outcomes
+  "Monte Carlo says: {signal} (p_profit={x:.1%}, p_ruin={y:.1%})"
+
+---
+
+## ── FINAL DECISION ENGINE (reporter.py) ──
+
+Aggregate all 7 engine outputs into the FINAL TRADE DECISION. Apply strict floor/ceiling caps exclusively on dollar amounts before calculating unit conversions:
+
+  composite_score = (
+    kelly_score          * 0.25 +
+    confidence_mult      * 0.15 +
+    ishikawa_composite   * 0.15 +
+    regime_fit_score     * 0.10 +
+    dot_total            * 0.15 +
+    robustness_score     * 0.10 +
+    mc_p_profit          * 0.10
+  )
+
+  direction = "BUY" if adjusted_signal > 0.05 else "SELL" if adjusted_signal < -0.05 else "HOLD"
+
+  # Absolute Dollar enforcement
+  if direction == "HOLD" or mc_multiplier == 0.0:
+      final_dollars = 0.0
+  else:
+      final_dollars = final_size_dollars * mc_multiplier
+      final_dollars = max(10.0, final_dollars)   # Never scale execution lower than $10 fiat cash
+      final_dollars = min(final_dollars, capital) # Never allow sizing to breach total available capital
+
+  # Units are derived strictly as a secondary output from final cash size
+  final_units   = final_dollars / current_price if final_dollars >= 10.0 else 0.0
+  pct_of_capital = (final_dollars / capital) * 100
+
+Print the Final Decision Block:
+
+  ╔══════════════════════════════════════════════════════╗
+  ║          🤖 AI QUANT TRADER — FINAL DECISION         ║
+  ╠══════════════════════════════════════════════════════╣
+  ║  Asset      : {asset} @ ${current_price:.4f}         ║
+  ║  Capital    : ${capital:.2f}                         ║
+  ║  Direction  : {BUY 🟢 / SELL 🔴 / HOLD ⚪}           ║
+  ║  Trade Size : ${final_dollars:.2f} ({pct:.1f}% of capital) ║
+  ║  Units      : {final_units:.6f}                      ║
+  ╠══════════════════════════════════════════════════════╣
+  ║  ENGINE SCORES                                       ║
+  ║  Kelly Fraction     : {kelly:.1%}                    ║
+  ║  Self-Learning Conf : {conf:.2f}                     ║
+  ║  Ishikawa Root Cause: {ish:.2f}                      ║
+  ║  Signal Root Fit    : {regime_fit:.2f} ({regime})    ║
+  ║  DOT Score          : {dot:.2f} → Grade {grade}      ║
+  ║  Robustness         : {rob:.0%} ({rob_label})        ║
+  ║  Monte Carlo        : {mc_signal} (p={mc_p:.1%})     ║
+  ╠══════════════════════════════════════════════════════╣
+  ║  COMPOSITE SCORE : {composite:.2f}/1.00               ║
+  ║  CONFIDENCE      : {confidence_label}                ║
+  ╚══════════════════════════════════════════════════════╝
+
+  ⚠️ RISK NOTICE: Min trade size is explicitly set to $10.00 cash exposure. Never trade below this boundary.
+  This is a quantitative analysis output, not financial advice.
+
+---
+
+## ── MAIN ENTRY (main.py) ──
+
+def main():
+    print_banner()                      # ASCII art header
+    strategy = load_strategy()          # interactive or file
+
+    kelly      = run_kelly(strategy)
+    selflearn  = run_self_learning(strategy, kelly)
+    ishikawa   = run_ishikawa(strategy)
+    root       = run_signal_root(strategy, ishikawa)
+    dot        = run_dot_matrix(strategy, ishikawa, root)
+    robust     = run_robustness(strategy, kelly)
+    mc         = run_monte_carlo(strategy)
+
+    print_final_decision(strategy, kelly, selflearn, ishikawa, root, dot, robust, mc)
+    save_trade_log(strategy, final_decision)   # append to trades.json
+
+if __name__ == "__main__":
+    main()
+
+---
+
+## ── SAMPLE strategy.json FORMAT ──
+
+{
+  "strategy_name": "RSI_Mean_Reversion_v1",
+  "asset": "BTC-USD",
+  "capital": 100.00,
+  "signal": 0.72,
+  "win_rate": 0.58,
+  "avg_win": 0.034,
+  "avg_loss": 0.021,
+  "volatility": 0.65,
+  "current_price": 67500.00,
+  "strategy_params": {
+    "rsi_period": 14,
+    "rsi_oversold": 30,
+    "rsi_overbought": 70,
+    "ema_fast": 12,
+    "ema_slow": 26
+  }
+}
+
+---
+
+## ── ADDITIONAL REQUIREMENTS ──
+
+1. ALL engine outputs must be printed with tabulate in "fancy_grid" format
+2. Use colorama: GREEN for buy signals, RED for sell, YELLOW for hold/marginal
+3. trades.json must persist across runs (append mode tracking dollar performance)
+4. If capital < $10: print error and exit gracefully
+5. If Monte Carlo returns REJECTED: print "⛔ TRADE BLOCKED by Monte Carlo" and explicitly set trade size dollars to 0.0 and units=0
+6. Add a --demo flag for demo mode using synthetic BTC-USD data (no API needed)
+7. Include a --backtest flag that runs all 7 engines across the last 30 signals in trades.json and prints a performance summary table analyzing absolute cash growth.
+
+---
+
+## ── STRETCH GOALS (implement if time allows) ──
+
+- Add ARCH/GARCH volatility forecasting (use `arch` library) to improve volatility input
+- Add a pmdarima auto-ARIMA signal baseline for comparison
+- Add yfinance auto-fetch: if `asset` is a valid ticker, auto-populate current_price and volatility
+- Add a simple Streamlit UI (streamlit run main.py) for visual dashboard
+- Save Monte Carlo equity curves as matplotlib PNG to /output/mc_chart.png
+
+---
+
+## ── IMPORTANT CONSTRAINTS ──
+
+- Minimum position size: $10.00 cash allocation (hard floor, never go below this regardless of asset price fraction)
+- Maximum position size: 100% of capital cash allocation (never leverage or borrow)
+- Never produce financial advice — always append disclaimer
+- All randomness must use numpy.random.seed(42) for reproducibility in backtests
+- Strategy files are loaded from /strategies/ folder if present
+- Memory files are saved in /memory/ folder
+- Output logs go to /logs/trades_{YYYYMMDD}.json
+
+Start by creating all files and folders, then implement engine by engine, test main.py, and confirm the final decision block prints correctly for the sample BTC-USD strategy.json above.
+
+```
+
+---
+
+## ENGINES AT A GLANCE (DOLLAR ADJUSTED)
+
+| # | Engine | Purpose | Output |
+| --- | --- | --- | --- |
+| 1 | **Kelly Criterion** | Optimal position fraction from edge | **`$` size floor/cap**, fraction |
+| 2 | **Self-Learning** | Adjusts confidence from trade history | Multiplier applied directly to **`$`** allocation |
+| 3 | **Ishikawa / Fishbone** | Root cause of signal across 6 branches | Composite ±1 score |
+| 4 | **Signal Root Cause** | Maps strategy type to market regime | Regime fit score |
+| 5 | **DOT Matrix** | Direction × Odds × Timing 3-axis score | Grade A/B/C/F |
+| 6 | **Robustness Matrix** | Stress test across 4 market regimes | Scenario safety adjustments on **`$`** allocation |
+| 7 | **Monte Carlo** | 1000-sim significance test | p_profit, p_ruin mapped via **`$` capital drawdown** |

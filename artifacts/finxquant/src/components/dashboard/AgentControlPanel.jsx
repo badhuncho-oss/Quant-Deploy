@@ -8,6 +8,7 @@ import {
   getBars, getCryptoBars,
   submitOrder, waitForFill, closePosition,
   checkKeysServer, isCryptoSymbol, sleep,
+  runQuantAnalyze,
 } from '@/lib/alpacaApi';
 
 const STATUS_LABELS = {
@@ -343,65 +344,143 @@ export default function AgentControlPanel() {
       await sleep(1000);
       if (!runRef.current) break;
 
-      // ── PHASE 3: SIZE — Kelly + DOT + Regime ─────────────────────────────
+      // ── PHASE 3: SIZE — 7-Engine AI Quant System ─────────────────────────
       agent.setPhase(3);
 
       const wins    = tradeHist.current.filter(t => t > 0);
       const losses  = tradeHist.current.filter(t => t <= 0);
       const p       = wins.length > 0 ? wins.length / tradeHist.current.length : 0.55;
-      const avgWin  = wins.length   > 0 ? wins.reduce((s, v) => s + v, 0) / wins.length         : 1.5;
-      const avgLoss = losses.length > 0 ? Math.abs(losses.reduce((s, v) => s + v, 0) / losses.length) : 1.0;
+      const avgWin  = wins.length   > 0 ? wins.reduce((s, v) => s + v, 0) / wins.length         : 0.020;
+      const avgLoss = losses.length > 0 ? Math.abs(losses.reduce((s, v) => s + v, 0) / losses.length) : 0.015;
       const b       = avgLoss > 0 ? avgWin / avgLoss : 1.5;
 
-      // Full Kelly fraction: (b·p − (1−p)) / b
-      const kellyFull = Math.max(0, Math.min(1, (b * p - (1 - p)) / b));
-
-      // Kelly mode from riskConfig (Full / Half / Quarter)
       const kellyMode = agent.riskConfig.kellyMode ?? 'HALF';
-      const kellyFrac = kellyMode === 'FULL'    ? kellyFull
-                      : kellyMode === 'QUARTER' ? kellyFull * 0.25
-                      :                           kellyFull * 0.5;   // HALF (default)
 
-      // ── DOT SCORE (Direction · Odds · Timing) ──────────────────────────
-      const fishhookScores = Object.values(best.scores ?? {});
-      const avgFishScore   = fishhookScores.length > 0
-        ? fishhookScores.reduce((s, v) => s + v.score, 0) / fishhookScores.length
-        : 0.5;
+      // ── Call Python 7-Engine Backend ───────────────────────────────────
+      pushLog('Running 7-Engine AI analysis (Kelly · Self-Learn · Ishikawa · Root · DOT · Robustness · MC)…', 'info');
 
-      const D   = Math.min(1, best.strength * avgFishScore);              // conviction
-      const O   = Math.min(1, p * (avgWin / (avgWin + avgLoss)));         // expected value
-      const T   = Math.max(0, 1 - Math.min(1, (best.atrPct ?? 0.01) / 0.025)); // low vol = good timing
-      const DOT = D * 0.40 + O * 0.35 + T * 0.25;
-      const dotGrade = DOT >= 0.75 ? 'A' : DOT >= 0.55 ? 'B' : DOT >= 0.35 ? 'C' : 'F';
+      const quantResult = await runQuantAnalyze({
+        symbol:        best.symbol,
+        capital:       freshEquity,
+        signal:        best.strength * (best.action === 'SELL' ? -1 : 1),
+        win_rate:      p,
+        avg_win:       Math.abs(avgWin),
+        avg_loss:      Math.abs(avgLoss),
+        volatility:    best.volatility ?? 0.3,
+        current_price: best.price,
+        kelly_mode:    kellyMode,
+        strategy_name: agent.riskConfig.strategyMode ?? 'default',
+        strategy_params: {
+          rsi:          best.rsi         ?? 50,
+          roc:          best.pctChange   ?? 0,
+          ma_cross:     best.maCross     ?? 0.5,
+          atr_pct:      best.atrPct      ?? 0.01,
+          volume_ratio: best.volumeRatio ?? 1.0,
+          strength:     best.strength    ?? 0.5,
+          pct_change:   best.pctChange   ?? 0,
+          z_score:      best.zScore      ?? 0,
+        },
+      });
 
-      pushLog(
-        `DOT Score: ${DOT.toFixed(2)} [D${D.toFixed(2)}·O${O.toFixed(2)}·T${T.toFixed(2)}] → Grade ${dotGrade} · Regime: ${best.regime ?? '?'} (×${(best.regimeMult ?? 1).toFixed(2)})`,
-        dotGrade === 'F' ? 'warn' : 'info',
-      );
+      let dollars, qty, dotGrade, dotScore, kellyFull, blockReason;
 
-      if (dotGrade === 'F') {
-        pushLog(`DOT Grade F — signal conviction too low · Skipping cycle`, 'warn');
+      if (quantResult && !quantResult.error) {
+        // ── 7-Engine result available ──────────────────────────────────
+        dotGrade   = quantResult.dot_grade;
+        dotScore   = quantResult.dot_total;
+        kellyFull  = quantResult.kelly_fraction;
+
+        pushLog(
+          `[7-Engine] Kelly ${(quantResult.kelly_fraction * 100).toFixed(1)}%` +
+          ` · DOT ${dotScore.toFixed(2)} [${dotGrade}]` +
+          ` · Regime: ${quantResult.regime}` +
+          ` · ${quantResult.robustness_label}` +
+          ` · MC: ${quantResult.mc_signal} (p=${(quantResult.mc_p_profit * 100).toFixed(0)}%)`,
+          dotGrade === 'F' ? 'warn' : 'ok',
+        );
+        pushLog(
+          `[Ishikawa] dominant=${quantResult.ishikawa_dominant}` +
+          ` composite=${quantResult.ishikawa_composite.toFixed(2)}` +
+          ` · Root: ${quantResult.root_category}` +
+          ` · SelfLearn conf=${(quantResult.self_learn_confidence * 100).toFixed(0)}%` +
+          ` (${quantResult.self_learn_trades} trades)`,
+          'info',
+        );
+
+        if (quantResult.trade_blocked) {
+          blockReason = quantResult.block_reason;
+        } else {
+          dollars = Math.min(quantResult.final_dollars, freshEquity);
+          dollars = Math.max(10, dollars);
+          qty     = Math.max(1, Math.floor(dollars / (best.price || 100)));
+        }
+
+        // Attach analytics for fishbone / display
+        best.dotScore  = dotScore;
+        best.dotGrade  = dotGrade;
+        best.kellyPct  = kellyFull;
+        best.quantResult = quantResult;
+
+      } else {
+        // ── Fallback: local JS sizing ──────────────────────────────────
+        pushLog('Python backend unavailable — using local JS sizing fallback', 'warn');
+
+        const kellyFull0  = Math.max(0, Math.min(1, (b * p - (1 - p)) / b));
+        const kellyFrac   = kellyMode === 'FULL'    ? kellyFull0
+                          : kellyMode === 'QUARTER' ? kellyFull0 * 0.25
+                          :                           kellyFull0 * 0.5;
+
+        const fishhookScores = Object.values(best.scores ?? {});
+        const avgFishScore   = fishhookScores.length > 0
+          ? fishhookScores.reduce((s, v) => s + v.score, 0) / fishhookScores.length : 0.5;
+
+        const D   = Math.min(1, best.strength * avgFishScore);
+        const O   = Math.min(1, p * (Math.abs(avgWin) / (Math.abs(avgWin) + Math.abs(avgLoss))));
+        const T   = Math.max(0, 1 - Math.min(1, (best.atrPct ?? 0.01) / 0.025));
+        const DOT = D * 0.40 + O * 0.35 + T * 0.25;
+        dotGrade   = DOT >= 0.75 ? 'A' : DOT >= 0.55 ? 'B' : DOT >= 0.35 ? 'C' : 'F';
+        dotScore   = DOT;
+        kellyFull  = kellyFull0;
+
+        const maxRisk = agent.riskConfig.maxLossPct / 100;
+        const regMult = best.regimeMult ?? 1.0;
+        const dotMult = 0.5 + DOT * 0.5;
+        const frac    = Math.min(kellyFrac * regMult * dotMult, maxRisk);
+
+        dollars = Math.max(10, freshEquity * frac);
+        qty     = Math.max(1, Math.floor(dollars / (best.price || 100)));
+
+        best.dotScore = DOT;
+        best.dotGrade = dotGrade;
+        best.kellyPct = kellyFull0;
+
+        pushLog(
+          `DOT ${DOT.toFixed(2)} [D${D.toFixed(2)}·O${O.toFixed(2)}·T${T.toFixed(2)}] Grade ${dotGrade}`,
+          dotGrade === 'F' ? 'warn' : 'info',
+        );
+        pushLog(
+          `Kelly ${kellyMode} ${(kellyFull0 * 100).toFixed(1)}% → $${dollars.toFixed(0)} · Qty ${qty}`,
+          'info',
+        );
+      }
+
+      if (blockReason) {
+        pushLog(blockReason, 'warn');
         agent.setPhase(-1);
         await sleep(3000);
         continue;
       }
 
-      // Final size: Kelly × regime multiplier × DOT confidence, capped by maxLossPct
-      const maxRisk  = agent.riskConfig.maxLossPct / 100;
-      const regMult  = best.regimeMult ?? 1.0;
-      const dotMult  = 0.5 + DOT * 0.5;   // maps 0→0.5, 1→1.0
-      const frac     = Math.min(kellyFrac * regMult * dotMult, maxRisk);
-      const dollars  = Math.max(10, freshEquity * frac);
-      const qty      = Math.max(1, Math.floor(dollars / (best.price || 100)));
-
-      // Attach analytics to signal for fishbone display
-      best.dotScore  = DOT;
-      best.dotGrade  = dotGrade;
-      best.kellyPct  = kellyFull;
+      if (dotGrade === 'F') {
+        pushLog('DOT Grade F — signal conviction too low · Skipping cycle', 'warn');
+        agent.setPhase(-1);
+        await sleep(3000);
+        continue;
+      }
 
       pushLog(
-        `Kelly ${kellyMode} ${(kellyFull * 100).toFixed(1)}% → frac ${(frac * 100).toFixed(2)}% · $${dollars.toFixed(0)} · Qty ${qty}`,
-        'info',
+        `Sized: $${(dollars ?? 0).toFixed(2)} / ${qty} units · ${dotGrade}-grade DOT`,
+        'ok',
       );
       await sleep(800);
       if (!runRef.current) break;

@@ -209,6 +209,30 @@ export async function getCryptoSnapshots(symbols) {
   } catch { return {}; }
 }
 
+// ── 7-Engine Quant Analysis ───────────────────────────────────────────────────
+
+/**
+ * Run all 7 engines via the Python backend.
+ * Returns the full FinalDecision object or null if the backend is unavailable.
+ *
+ * @param {object} params
+ *   symbol, capital, signal, win_rate, avg_win, avg_loss,
+ *   volatility, current_price, kelly_mode, strategy_name, strategy_params
+ */
+export async function runQuantAnalyze(params) {
+  try {
+    const r = await fetch('/api/quant/analyze', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify(params),
+    });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch {
+    return null;
+  }
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 export const isCryptoSymbol = (s) => s.includes('/');

@@ -1,0 +1,3 @@
+- [Python dollar sign in variable names](python-dollar-varnames.md) — `$` is not valid in Python identifiers; avoid `final_$`, `adj_$` etc.
+- [Express 5 wildcard syntax](express5-wildcards.md) — use `{/*path}` not `/*` for catch-all routes in Express 5 / path-to-regexp v8.
+- [FINxQUANT Python backend](finxquant-python-backend.md) — 7-engine quant system layout, workflow command, proxy setup.
