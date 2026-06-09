@@ -13,8 +13,8 @@ export default function AgentHeader() {
   const fetchLive = useCallback(async () => {
     try {
       const [posRes, clockRes] = await Promise.all([
-        fetch('/api/alpaca/positions'),
-        fetch('/api/alpaca/clock'),
+        fetch('/api/broker/positions'),
+        fetch('/api/broker/clock'),
       ]);
       if (posRes.ok)   setPositions(await posRes.json());
       if (clockRes.ok) setClock(await clockRes.json());
