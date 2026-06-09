@@ -37,6 +37,7 @@ _alpaca      = None
 _executor    = None
 _tracker     = None
 _market_data = None
+_scanner     = None
 
 
 def _require_alpaca(label: str = "broker"):
@@ -83,7 +84,9 @@ async def lifespan(app: FastAPI):
             _executor    = OrderExecutor(_alpaca)
             _tracker     = PositionTracker(_alpaca)
             _tracker.start()
-            _market_data = MarketData(api_key, secret_key)
+            _market_data = MarketData(api_key, secret_key, trading_client=_alpaca)
+            from data.scanner import ResilientScanner
+            _scanner     = ResilientScanner(_market_data, trading_client=_alpaca)
             logger.info("All broker services initialised ✓  (paper=%s)", _alpaca.paper)
         except Exception as exc:
             logger.error("Broker initialisation failed: %s", exc)
@@ -374,4 +377,93 @@ async def get_crypto_snapshots(symbols: str = "BTCUSD,ETHUSD,SOLUSD"):
                 }
         except Exception as exc:
             logger.debug("Snapshot failed for %s: %s", sym, exc)
+    return results
+
+
+# ── Quant scan pipeline ────────────────────────────────────────────────────────
+
+@app.get("/data/scan/{symbol}")
+async def scan_symbol(
+    symbol:    str,
+    timeframe: str = Query("5Min", description="Bar timeframe: 1Min 5Min 15Min 1Hour 1Day"),
+    days:      int = Query(3, ge=1, le=90, description="Lookback window in days"),
+    mc_trials: int = Query(2000, ge=100, le=10000, description="Monte Carlo simulation count"),
+):
+    """
+    Full quant scan for a single symbol.
+
+    Runs the complete strategy matrix:
+      • Kelly Criterion position sizing
+      • Robustness Matrix (multi-regime)
+      • Monte Carlo significance test
+      • Self-Learning edge feedback
+
+    Works for both equities (AAPL, NVDA) and crypto (BTC/USD, DOGE/USD).
+    Never returns a 500 — sparse/empty data is handled gracefully with
+    penalised scores and Ishikawa-tagged flags in the response.
+    """
+    if _scanner is None:
+        # Scanner not available (no API keys) — return a stub result
+        from data.market_data import _is_crypto as _ic
+        return {
+            "symbol":          symbol.upper(),
+            "timestamp":       datetime.now(timezone.utc).isoformat(),
+            "asset_type":      "crypto" if _ic(symbol) else "equity",
+            "bars_used":       0,
+            "timeframe":       timeframe,
+            "data_quality":    "empty",
+            "kelly_fraction":  0.0,
+            "kelly_half":      0.0,
+            "edge":            0.0,
+            "regime":          "unknown",
+            "regime_score":    0.0,
+            "robustness":      0.0,
+            "mc_mean_return":  0.0,
+            "mc_std_return":   0.0,
+            "mc_significance": 0.0,
+            "mc_trials":       0,
+            "learned_edge":    0.0,
+            "win_rate":        0.5,
+            "ishikawa_flags":  [
+                "BROKER:UNAVAILABLE | CAUSE:MISSING_API_KEYS "
+                "| ACTION:ADD_KEYS_IN_SETTINGS"
+            ],
+        }
+
+    try:
+        result = _scanner.scan(
+            symbol    = symbol,
+            timeframe = timeframe,
+            days      = days,
+            mc_trials = mc_trials,
+        )
+        return result.to_dict()
+    except Exception as exc:
+        logger.error("scan_symbol(%s) unhandled exception: %s", symbol, exc)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/data/scan")
+async def scan_watchlist(
+    symbols:   str = Query("BTC/USD,ETH/USD,AAPL,NVDA", description="Comma-separated symbols"),
+    timeframe: str = Query("5Min"),
+    days:      int = Query(3, ge=1, le=90),
+):
+    """
+    Batch scan for multiple symbols.
+    Returns a dict keyed by symbol, each value being a ScanResult dict.
+    Individual failures are returned as error entries — the batch never aborts.
+    """
+    sym_list = [s.strip() for s in symbols.split(",") if s.strip()]
+    results  = {}
+
+    for sym in sym_list:
+        try:
+            r = await scan_symbol(sym, timeframe=timeframe, days=days)
+            results[sym.upper()] = r
+        except HTTPException as he:
+            results[sym.upper()] = {"error": he.detail}
+        except Exception as exc:
+            results[sym.upper()] = {"error": str(exc)}
+
     return results

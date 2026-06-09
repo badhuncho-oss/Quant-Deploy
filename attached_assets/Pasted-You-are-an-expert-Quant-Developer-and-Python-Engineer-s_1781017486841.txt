@@ -1,0 +1,42 @@
+You are an expert Quant Developer and Python Engineer specializing in algorithmic trading systems. We need to refactor and upgrade my existing AI Quant Trader application in this Replit workspace. 
+
+### CURRENT ARCHITECTURE & ADVANCED MATRIX
+My AI system already implements a sophisticated quant logic suite, including:
+1. Kelly Criterion Strategy (Optimal position sizing)
+2. Self-Learning Loop (Reinforcement/adaptive feedback)
+3. Ishikawa Root-Cause Structuring (Error/risk vector isolation)
+4. Robustness Matrix (Multi-regime strategy validation)
+5. Monte Carlo Significance Testing & Strategy Simulation
+
+### CURRENT CRITICAL BUG TO FIX
+The engine frequently crashes or stalls with the following error handling exception:
+"SCAN ERROR · STOCK/CRYPTO: Insufficient data: 0 bars (market may be closed)"
+This happens because the current data fetcher fails to distinguish between 24/7 Crypto markets and Equity market sessions, or fails to verify asset active status/historical data availability before triggering the scan pipeline.
+
+### MANDATORY CORE OBJECTIVES
+
+#### 1. Integrate the Official Alpaca-Py SDK https://github.com/alpacahq/alpaca-py/tree/master
+- Do NOT use generic requests or outdated third-party wrappers. You must strictly use the official Alpaca Python SDK (`alpaca-py`).
+- Implement `alpaca.data.historical.StockHistoricalDataClient` for equities.
+- Implement `alpaca.data.historical.CryptoHistoricalDataClient` for crypto.
+- Reference implementation patterns can be found in the official repository structure: https://github.com/alpacahq/alpaca-py/tree/master
+- Properly pull API Keys securely using Replit Environment Variables (`os.environ["ALPACA_API_KEY"]`, `os.environ["ALPACA_SECRET_KEY"]`).
+
+#### 2. Implement Resilient Multi-Asset Data Scanners (Fixing the "0 Bars" Error)
+Modify the ingestion script to dynamically check what asset type my AI Quant Trader is trying to evaluate.
+- **Asset Type Differentiation:** Parse the ticker (e.g., DOGE/USD or BTC/USD vs. AAPL or NVDA) to determine if it is Crypto or Stock.
+- **Session Awareness Check:** For Stocks, query the Alpaca Clock API (`alpaca.trading.client.TradingClient.get_clock()`) to verify if markets are open. If closed, instead of returning an unhandled 0-bar error, gracefully fall back to fetching the most recent *historical extended hours* or *last closed daily bars* so the script has data to parse.
+- **Crypto 24/7 Resolution:** For Crypto, bypass equity market hour constraints completely. Ensure the timestamp format conforms to ISO 8601 UTC.
+- **Empty-Data Graceful Fallback:** Wrap data retrieval in a try-except structure. If `get_stock_bars` or `get_crypto_bars` returns 0 rows (an empty dataframe/object), log an Ishikawa-structured warning, pause, auto-widen the historical lookback window (e.g., from 1 day to 5 days back) to capture valid bars, and retry before allowing the rest of the execution pipeline to run.
+
+#### 3. Connect Data Pipeline to Advanced Quant Modules
+- Ensure that the resulting clean, non-zero Pandas DataFrame format or array of bars is properly piped directly as inputs for our **Kelly Strategy**, **Self-Learn engine**, **Robustness Matrix**, and **Monte Carlo Significance** testing code blocks.
+- If data is sparse or limited, feed the variance directly into the Monte Carlo simulation to adjust the significance matrix scores downward rather than breaking execution.
+
+### STEP-BY-STEP WORKFLOW TO EXECUTE
+1. **Dependency Audit:** Check `pyproject.toml` or `requirements.txt`. Install `alpaca-py` if it's missing.
+2. **Refactor Data Fetcher:** Rewrite the scanning module using `alpaca-py`. Ensure clean separation between Stock and Crypto clients.
+3. **Inject Error Handling:** Add the explicit logic that captures empty data structures, widens time-frames dynamically, and logs issues using our system's error matrices instead of throwing "0 bars (market may be closed)".
+4. **Integration Verification:** Run a local dry-run simulation to ensure the data feeds correctly into the Kelly/Monte Carlo pipelines without dropping execution.
+
+Please review the existing codebase in this workspace now, identify the data fetching file, and implement this upgrade comprehensively. Maintain existing strategic quant mathematical matrices.
