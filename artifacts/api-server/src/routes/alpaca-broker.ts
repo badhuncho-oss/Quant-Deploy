@@ -23,9 +23,11 @@ async function proxyBroker(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const targetPath = req.path.replace(/^\//, "");
+  // req.path = "/broker/clock" → strip "/broker/" → "clock"
+  const targetPath = req.path.replace(/^\/broker\/?/, "");
   const base       = brokerBaseUrl();
-  const url        = `${base}/v2/${targetPath}${req.url.includes("?") ? "?" + req.url.split("?")[1] : ""}`;
+  const qs         = req.url.includes("?") ? "?" + req.url.split("?")[1] : "";
+  const url        = `${base}/v2/${targetPath}${qs}`;
 
   const headers: Record<string, string> = {
     "APCA-API-KEY-ID":     keys.apiKey,
